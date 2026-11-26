@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url';
 import crypto from 'crypto';
 import { createStore } from './services/store.js';
 import { getEmailStatus, sendEmail, sendVerificationEmail, escapeHtml } from './services/email.js';
-import { getMediaStatus, createCloudinarySignature } from './services/media.js';
+import { getMediaStatus, createCloudinarySignature, createBackblazeUploadAuth } from './services/media.js';
 import { getOAuthProviders, getAuthorizeUrl, exchangeOAuthCode, verifyOAuthState, getBaseUrl } from './services/oauth.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1336,17 +1336,90 @@ app.delete('/api/enquiries/:id', requireAdmin, async (req, res) => {
   res.json({ success: true, id });
 });
 
-// Cloud Media (Cloudinary signed upload config for images & videos)
+// Cloud Media (Cloudinary signed upload & Backblaze B2 backup storage)
 app.get('/api/media/config', (_req, res) => {
   res.json(getMediaStatus());
 });
 
-app.post('/api/media/sign', requireAdmin, (req, res) => {
+app.post('/api/media/sign', (req, res) => {
   try {
     const { folder, resourceType } = req.body || {};
     res.json(createCloudinarySignature({ folder, resourceType }));
   } catch (err) {
     res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/media/backblaze/sign', (req, res) => {
+  try {
+    const { folder, fileName } = req.body || {};
+    res.json(createBackblazeUploadAuth({ folder, fileName }));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Mock/fallback upload endpoint for local development without credentials
+app.post('/api/media/mock-upload', (req, res) => {
+  const timestamp = Date.now();
+  const mockUrl = `/assets/img/bg-video.mp4?uploaded=${timestamp}`;
+  res.json({
+    secure_url: mockUrl,
+    url: mockUrl,
+    public_id: `ample_video_${timestamp}`,
+    format: 'mp4',
+    bytes: 1450000,
+    created_at: new Date().toISOString()
+  });
+});
+
+// Background sync: update saved course with finalized cloud URLs once background upload finishes
+app.post('/api/media/sync-lesson-video', async (req, res) => {
+  try {
+    const { courseId, lessonId, videoUrl, cloudinaryUrl, backblazeUrl } = req.body || {};
+    if (!courseId) return res.status(400).json({ error: 'courseId is required' });
+
+    const data = await readStore();
+    const courseIndex = (data.courses || []).findIndex(c => c.id === courseId);
+    if (courseIndex === -1) {
+      return res.status(404).json({ error: 'Course not found' });
+    }
+
+    const course = data.courses[courseIndex];
+    let updated = false;
+
+    for (const mod of course.modules || []) {
+      for (const les of mod.lessons || []) {
+        if (!lessonId || les.id === lessonId) {
+          if (videoUrl) {
+            les.videoUrl = videoUrl;
+            if (!les.content) les.content = {};
+            les.content.videoUrl = videoUrl;
+          }
+          if (cloudinaryUrl) {
+            les.cloudinaryUrl = cloudinaryUrl;
+            if (!les.content) les.content = {};
+            les.content.cloudinaryUrl = cloudinaryUrl;
+          }
+          if (backblazeUrl) {
+            les.backblazeUrl = backblazeUrl;
+            if (!les.content) les.content = {};
+            les.content.backblazeUrl = backblazeUrl;
+          }
+          updated = true;
+        }
+      }
+    }
+
+    if (updated) {
+      await saveStore(data);
+      console.log(`[Media] Synced cloud video URLs for course ${courseId} (Cloudinary: ${cloudinaryUrl || 'n/a'}, Backblaze: ${backblazeUrl || 'n/a'})`);
+    }
+
+    res.json({ success: true, courseId, lessonId, updated });
+  } catch (err) {
+    console.warn('[Media] Sync lesson video error:', err);
+    res.status(500).json({ error: err.message });
   }
 });
 

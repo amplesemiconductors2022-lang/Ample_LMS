@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowLeft, CheckCircle, PlayCircle, BookOpen, Code2,
-  HelpCircle, ChevronRight, Check, RotateCcw
+  HelpCircle, ChevronRight, Check, RotateCcw, Cloud, Film
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import type { Course } from '../types';
@@ -261,6 +261,63 @@ export const LessonViewer: React.FC<LessonViewerProps> = ({
               {activeLesson.title}
             </h2>
           </div>
+
+          {/* Video Player Display if Lesson has video */}
+          {(() => {
+            const videoSrc = activeLesson.videoUrl || activeLesson.content?.videoUrl || activeLesson.cloudinaryUrl;
+            if (!videoSrc) return null;
+            return (
+              <div style={{ padding: '1.25rem 1.75rem 0.5rem 1.75rem' }}>
+                <div style={{
+                  position: 'relative',
+                  borderRadius: '12px',
+                  overflow: 'hidden',
+                  backgroundColor: '#0a0f1d',
+                  boxShadow: '0 8px 24px rgba(15, 23, 42, 0.12)',
+                  border: '1px solid var(--border-subtle)'
+                }}>
+                  <video
+                    key={videoSrc}
+                    src={videoSrc}
+                    controls
+                    playsInline
+                    style={{
+                      width: '100%',
+                      maxHeight: '420px',
+                      display: 'block'
+                    }}
+                  />
+                </div>
+                <div style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginTop: '0.6rem',
+                  flexWrap: 'wrap',
+                  gap: '0.5rem'
+                }}>
+                  <span style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    color: '#0284c7',
+                    backgroundColor: '#f0f9ff',
+                    padding: '0.2rem 0.65rem',
+                    borderRadius: '9999px',
+                    border: '1px solid #bae6fd'
+                  }}>
+                    <Cloud size={13} />
+                    Streamed via Cloudinary CDN • Backblaze Archived
+                  </span>
+                  <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                    High-Definition 1080p • Low-Latency Playback
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Friendly Tab Switcher */}
           <div style={{

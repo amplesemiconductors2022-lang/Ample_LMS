@@ -3,16 +3,18 @@ import {
   Users, Cpu, BookOpen, Search,
   CheckCircle2, AlertCircle, Download, Plus,
   ShieldCheck, BarChart3, Sparkles, Building2, Eye, Check, X,
-  Edit, Trash2, MessageSquare, Send, ExternalLink
+  Edit, Trash2, MessageSquare, Send, ExternalLink,
+  UploadCloud, Video, Film, Cloud
 } from 'lucide-react';
 import type { Course } from '../types';
 import {
   fetchTrainees, updateTraineeStatusApi,
   fetchTapeouts, updateTapeoutStatusApi,
   fetchCohorts, createCohortApi, createCourseApi, updateCourseApi, deleteCourseApi,
-  fetchCourses, fetchEnquiries, replyEnquiryApi, updateEnquiryStatusApi, deleteEnquiryApi
+  fetchCourses, fetchEnquiries, replyEnquiryApi, updateEnquiryStatusApi, deleteEnquiryApi,
+  uploadVideoInBackground
 } from '../api/client';
-import type { TraineeRecord, TapeoutRecord, CohortRecord, EnquiryRecord } from '../api/client';
+import type { TraineeRecord, TapeoutRecord, CohortRecord, EnquiryRecord, MediaUploadProgress } from '../api/client';
 
 interface AdminPortalProps {
   courses?: Course[];
@@ -78,6 +80,93 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     initialLessonTitle: 'Introduction to Modern Silicon Architecture',
     sampleCode: `// Synthesizable RTL Definition\nmodule custom_ip_core (\n    input clk,\n    input rst_n,\n    output [7:0] data_out\n);\n    // Implementation\nendmodule`
   });
+
+  // Track Form Video upload state (Instant display + dual background upload)
+  const [trackVideoUpload, setTrackVideoUpload] = useState<MediaUploadProgress | null>(null);
+  const [trackVideoResult, setTrackVideoResult] = useState<{ cloudinaryUrl?: string; backblazeUrl?: string; localPreviewUrl?: string } | null>(null);
+
+  // Edit Course Video upload state
+  const [editVideoUpload, setEditVideoUpload] = useState<MediaUploadProgress | null>(null);
+  const [selectedEditLessonId, setSelectedEditLessonId] = useState<string>('');
+
+  const handleTrackVideoSelect = (file: File) => {
+    // 1. Immediately create local preview and begin dual cloud background sync
+    uploadVideoInBackground({
+      file,
+      courseId: 'draft-course',
+      lessonId: 'les-1',
+      onProgress: (p) => {
+        setTrackVideoUpload(p);
+      },
+      onComplete: (res) => {
+        setTrackVideoResult(res);
+        setTrackVideoUpload((prev) => prev ? {
+          ...prev,
+          percent: 100,
+          stage: 'synced',
+          statusText: 'Uploaded to Cloudinary CDN & Backblaze B2',
+          cloudinaryUrl: res.cloudinaryUrl,
+          backblazeUrl: res.backblazeUrl
+        } : null);
+      },
+      onError: (err) => {
+        console.error('Video upload error:', err);
+      }
+    });
+  };
+
+  const handleEditLessonVideoSelect = (file: File, lessonId: string) => {
+    if (!editingCourse) return;
+    uploadVideoInBackground({
+      file,
+      courseId: editingCourse.id,
+      lessonId,
+      onProgress: (p) => {
+        setEditVideoUpload(p);
+      },
+      onComplete: (res) => {
+        setEditVideoUpload((prev) => prev ? {
+          ...prev,
+          percent: 100,
+          stage: 'synced',
+          statusText: 'Uploaded to Cloudinary CDN & Backblaze B2',
+          cloudinaryUrl: res.cloudinaryUrl,
+          backblazeUrl: res.backblazeUrl
+        } : null);
+
+        // Update the lesson in editingCourse
+        setEditingCourse(prev => {
+          if (!prev) return null;
+          return {
+            ...prev,
+            modules: prev.modules.map(mod => ({
+              ...mod,
+              lessons: mod.lessons.map(les => {
+                if (les.id === lessonId) {
+                  return {
+                    ...les,
+                    videoUrl: res.cloudinaryUrl || res.localPreviewUrl,
+                    cloudinaryUrl: res.cloudinaryUrl,
+                    backblazeUrl: res.backblazeUrl,
+                    content: {
+                      ...les.content,
+                      videoUrl: res.cloudinaryUrl || res.localPreviewUrl,
+                      cloudinaryUrl: res.cloudinaryUrl,
+                      backblazeUrl: res.backblazeUrl
+                    }
+                  };
+                }
+                return les;
+              })
+            }))
+          };
+        });
+      },
+      onError: (err) => {
+        console.error('Lesson video upload error:', err);
+      }
+    });
+  };
 
   // Cohort Form state
   const [cohortForm, setCohortForm] = useState({
@@ -207,6 +296,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       return;
     }
 
+    const finalVideoUrl = trackVideoResult?.cloudinaryUrl || trackVideoUpload?.localPreviewUrl || '';
+    const finalCloudinaryUrl = trackVideoResult?.cloudinaryUrl || '';
+    const finalBackblazeUrl = trackVideoResult?.backblazeUrl || '';
+
     const newCourse: Course = {
       id: 'course-' + Date.now(),
       title: trackForm.title.trim(),
@@ -218,10 +311,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       reviewsCount: 1,
       instructor: {
         name: trackForm.instructorName || 'Dr. Sameer Joshi',
-        title: trackForm.instructorTitle || 'Principal Hardware Architect',
+        instructorTitle: trackForm.instructorTitle || 'Principal Hardware Architect',
         avatar: '/assets/img/team.jpg',
         company: 'Ample Semiconductors'
-      },
+      } as any,
       thumbnail: trackForm.category === 'VLSI' ? '/assets/img/service-vlsi.jpg' : trackForm.category === 'Embedded' ? '/assets/img/embedded.jpg' : '/assets/img/service-ai-ml.jpg',
       tagline: trackForm.title + ' for Production Silicon Tapeouts',
       description: trackForm.description,
@@ -240,13 +333,19 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               duration: '45 mins',
               type: 'video',
               completed: false,
+              videoUrl: finalVideoUrl,
+              cloudinaryUrl: finalCloudinaryUrl,
+              backblazeUrl: finalBackblazeUrl,
               content: {
                 summary: 'Core engineering concepts and industrial tapeout methodologies.',
                 keyTakeaways: [
                   'Understand architectural specifications and microarchitecture partitioning.',
                   'Meeting stringent Power, Performance, and Area (PPA) goals.'
                 ],
-                theoryText: trackForm.description
+                theoryText: trackForm.description,
+                videoUrl: finalVideoUrl,
+                cloudinaryUrl: finalCloudinaryUrl,
+                backblazeUrl: finalBackblazeUrl
               }
             }
           ]
@@ -260,6 +359,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       onAddCourse(saved);
     }
     setIsOpenTrackModal(false);
+    setTrackVideoUpload(null);
+    setTrackVideoResult(null);
     setTrackForm({
       title: '',
       category: 'VLSI',
@@ -1427,6 +1528,140 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 />
               </div>
 
+              {/* Lesson 1 Video with Instant Display & Background Dual Upload */}
+              <div>
+                <label style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--navy-dark)', display: 'block', marginBottom: '0.35rem' }}>
+                  Lesson 1 Video (Instant Playback & Background Cloud Sync)
+                </label>
+                <div style={{
+                  border: '1.5px dashed var(--border-subtle)',
+                  borderRadius: '10px',
+                  padding: '1.25rem 1rem',
+                  backgroundColor: 'var(--bg-secondary)',
+                  textAlign: 'center',
+                  position: 'relative'
+                }}>
+                  <input
+                    type="file"
+                    accept="video/*"
+                    id="track-video-file-input"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) handleTrackVideoSelect(file);
+                    }}
+                  />
+                  <label
+                    htmlFor="track-video-file-input"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                      cursor: 'pointer',
+                      padding: '0.55rem 1.15rem',
+                      backgroundColor: '#ffffff',
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: '8px',
+                      fontSize: '0.85rem',
+                      fontWeight: 600,
+                      color: 'var(--navy-dark)',
+                      boxShadow: '0 1px 3px rgba(0,0,0,0.04)'
+                    }}
+                  >
+                    <UploadCloud size={16} color="var(--navy-primary)" />
+                    Choose Lesson Video File
+                  </label>
+                  <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.45rem', marginBottom: 0 }}>
+                    Plays instantly with 0ms latency • Concurrently uploads in background to Cloudinary CDN & Backblaze B2
+                  </p>
+                </div>
+
+                {/* Instant Video Display - Previews immediately upon file selection */}
+                {(trackVideoUpload?.localPreviewUrl || trackVideoResult?.cloudinaryUrl) && (
+                  <div style={{ marginTop: '0.75rem' }}>
+                    <div style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--navy-primary)', marginBottom: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                      <Video size={14} /> Instant Playback Preview:
+                    </div>
+                    <video
+                      key={trackVideoResult?.cloudinaryUrl || trackVideoUpload?.localPreviewUrl}
+                      src={trackVideoResult?.cloudinaryUrl || trackVideoUpload?.localPreviewUrl}
+                      controls
+                      playsInline
+                      style={{
+                        width: '100%',
+                        maxHeight: '210px',
+                        borderRadius: '10px',
+                        backgroundColor: '#0a0f1d',
+                        display: 'block'
+                      }}
+                    />
+                  </div>
+                )}
+
+                {/* Background Dual Upload Progress Card - Matches User Screenshot */}
+                {trackVideoUpload && trackVideoUpload.stage !== 'synced' && (
+                  <div style={{
+                    backgroundColor: '#f0f9ff',
+                    border: '1px solid #bae6fd',
+                    borderRadius: '8px',
+                    padding: '0.75rem 1rem',
+                    marginTop: '0.65rem'
+                  }}>
+                    <div style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: '0.4rem',
+                      fontSize: '0.86rem',
+                      fontWeight: 600,
+                      color: '#0284c7'
+                    }}>
+                      <span>
+                        {trackVideoUpload.stage === 'uploading_backblaze'
+                          ? 'Archiving backup to Backblaze B2...'
+                          : 'Uploading directly to Cloudinary CDN...'}
+                      </span>
+                      <span>{trackVideoUpload.percent}%</span>
+                    </div>
+                    <div style={{
+                      width: '100%',
+                      height: '6px',
+                      backgroundColor: '#e0f2fe',
+                      borderRadius: '9999px',
+                      overflow: 'hidden'
+                    }}>
+                      <div style={{
+                        height: '100%',
+                        width: `${Math.max(trackVideoUpload.percent, 3)}%`,
+                        backgroundColor: '#0284c7',
+                        borderRadius: '9999px',
+                        transition: 'width 0.25s ease-out'
+                      }} />
+                    </div>
+                  </div>
+                )}
+
+                {/* Completion Confirmation Badge */}
+                {(trackVideoUpload?.stage === 'synced' || trackVideoResult?.cloudinaryUrl) && (
+                  <div style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.45rem',
+                    marginTop: '0.6rem',
+                    padding: '0.5rem 0.8rem',
+                    backgroundColor: '#ecfdf5',
+                    border: '1px solid #a7f3d0',
+                    borderRadius: '8px',
+                    fontSize: '0.78rem',
+                    color: '#065f46',
+                    fontWeight: 600
+                  }}>
+                    <CheckCircle2 size={15} color="#059669" />
+                    <span>Video successfully synced to Cloudinary CDN & Backblaze B2 cold backup</span>
+                  </div>
+                )}
+              </div>
+
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1rem' }}>
                 <button
                   type="button"
@@ -1561,6 +1796,163 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   onChange={(e) => setEditingCourse({ ...editingCourse, description: e.target.value })}
                   style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid var(--border-subtle)', fontSize: '0.88rem' }}
                 />
+              </div>
+
+              {/* Course Lesson Video Manager */}
+              <div>
+                <label style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--navy-dark)', display: 'block', marginBottom: '0.3rem' }}>
+                  Attach / Update Lesson Video (Instant Preview & Dual Cloud Backup)
+                </label>
+                {(() => {
+                  const allLessons = editingCourse.modules.flatMap(m => m.lessons);
+                  const activeLessonId = selectedEditLessonId || allLessons[0]?.id || '';
+                  const activeLesson = allLessons.find(l => l.id === activeLessonId) || allLessons[0];
+                  const currentVideo = activeLesson?.videoUrl || activeLesson?.content?.videoUrl || activeLesson?.cloudinaryUrl;
+
+                  return (
+                    <div style={{
+                      backgroundColor: 'var(--bg-secondary)',
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: '10px',
+                      padding: '1rem'
+                    }}>
+                      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.75rem', alignItems: 'center' }}>
+                        <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--navy-primary)' }}>Target Lesson:</span>
+                        <select
+                          value={activeLessonId}
+                          onChange={(e) => setSelectedEditLessonId(e.target.value)}
+                          style={{
+                            flex: 1,
+                            padding: '0.45rem 0.65rem',
+                            borderRadius: '6px',
+                            border: '1px solid var(--border-subtle)',
+                            fontSize: '0.82rem'
+                          }}
+                        >
+                          {allLessons.map(les => (
+                            <option key={les.id} value={les.id}>
+                              {les.title} ({les.type})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Video Player (Existing or Instant Preview) */}
+                      {(editVideoUpload?.localPreviewUrl || currentVideo) && (
+                        <div style={{ marginBottom: '0.75rem' }}>
+                          <video
+                            key={editVideoUpload?.localPreviewUrl || currentVideo}
+                            src={editVideoUpload?.localPreviewUrl || currentVideo}
+                            controls
+                            playsInline
+                            style={{
+                              width: '100%',
+                              maxHeight: '190px',
+                              borderRadius: '8px',
+                              backgroundColor: '#0a0f1d',
+                              display: 'block'
+                            }}
+                          />
+                        </div>
+                      )}
+
+                      {/* Video upload input */}
+                      <div style={{ textAlign: 'center' }}>
+                        <input
+                          type="file"
+                          accept="video/*"
+                          id="edit-video-file-input"
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file && activeLesson) {
+                              handleEditLessonVideoSelect(file, activeLesson.id);
+                            }
+                          }}
+                        />
+                        <label
+                          htmlFor="edit-video-file-input"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.5rem',
+                            cursor: 'pointer',
+                            padding: '0.5rem 1rem',
+                            backgroundColor: '#ffffff',
+                            border: '1px solid var(--border-subtle)',
+                            borderRadius: '8px',
+                            fontSize: '0.82rem',
+                            fontWeight: 600,
+                            color: 'var(--navy-dark)',
+                            boxShadow: '0 1px 3px rgba(0,0,0,0.04)'
+                          }}
+                        >
+                          <UploadCloud size={16} color="var(--navy-primary)" />
+                          Upload / Replace Video for This Lesson
+                        </label>
+                      </div>
+
+                      {/* Exact Progress Card from User Screenshot */}
+                      {editVideoUpload && editVideoUpload.stage !== 'synced' && (
+                        <div style={{
+                          backgroundColor: '#f0f9ff',
+                          border: '1px solid #bae6fd',
+                          borderRadius: '8px',
+                          padding: '0.75rem 1rem',
+                          marginTop: '0.65rem'
+                        }}>
+                          <div style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            marginBottom: '0.4rem',
+                            fontSize: '0.85rem',
+                            fontWeight: 600,
+                            color: '#0284c7'
+                          }}>
+                            <span>
+                              {editVideoUpload.stage === 'uploading_backblaze'
+                                ? 'Archiving backup to Backblaze B2...'
+                                : 'Uploading directly to Cloudinary CDN...'}
+                            </span>
+                            <span>{editVideoUpload.percent}%</span>
+                          </div>
+                          <div style={{
+                            width: '100%',
+                            height: '6px',
+                            backgroundColor: '#e0f2fe',
+                            borderRadius: '9999px',
+                            overflow: 'hidden'
+                          }}>
+                            <div style={{
+                              height: '100%',
+                              width: `${Math.max(editVideoUpload.percent, 3)}%`,
+                              backgroundColor: '#0284c7',
+                              borderRadius: '9999px',
+                              transition: 'width 0.25s ease-out'
+                            }} />
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Synced badge */}
+                      {editVideoUpload?.stage === 'synced' && (
+                        <div style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.4rem',
+                          marginTop: '0.5rem',
+                          fontSize: '0.78rem',
+                          color: '#059669',
+                          fontWeight: 600
+                        }}>
+                          <CheckCircle2 size={15} />
+                          <span>Video synced to Cloudinary CDN & Backblaze B2</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>

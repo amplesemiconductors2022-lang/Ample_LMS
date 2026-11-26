@@ -15,6 +15,9 @@ export interface Lesson {
   duration: string;
   type: 'video' | 'lab' | 'reading' | 'quiz';
   completed: boolean;
+  videoUrl?: string;
+  cloudinaryUrl?: string;
+  backblazeUrl?: string;
   content: {
     summary: string;
     keyTakeaways: string[];
@@ -22,6 +25,9 @@ export interface Lesson {
     codeSnippet?: string;
     codeLanguage?: string;
     quiz?: QuizQuestion[];
+    videoUrl?: string;
+    cloudinaryUrl?: string;
+    backblazeUrl?: string;
   };
 }
 
